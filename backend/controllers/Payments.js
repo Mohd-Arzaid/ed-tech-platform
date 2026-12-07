@@ -85,59 +85,78 @@ exports.verifyPayment = async(req, res) => {
         .digest("hex");
 
         if(expectedSignature === razorpay_signature) {
-            //enroll karwao student ko
-            await enrollStudents(courses, userId, res);
-            //return res
-            return res.status(200).json({success:true, message:"Payment Verified"});
+            try {
+                await enrollStudents(courses, userId);
+                return res.status(200).json({success:true, message:"Payment Verified"});
+            }
+            catch(error) {
+                console.log(error);
+                return res.status(500).json({success:false, message:error.message});
+            }
         }
         return res.status(200).json({success:"false", message:"Payment Failed"});
 
 }
 
 
-const enrollStudents = async(courses, userId, res) => {
+const enrollStudents = async(courses, userId) => {
 
     if(!courses || !userId) {
-        return res.status(400).json({success:false,message:"Please Provide data for Courses or UserId"});
+        throw new Error("Please Provide data for Courses or UserId");
     }
 
     for(const courseId of courses) {
-        try{
-            //find the course and enroll the student in it
-        const enrolledCourse = await Course.findOneAndUpdate(
-            {_id:courseId},
-            {$push:{studentsEnrolled:userId}},
-            {new:true},
-        )
-
-        if(!enrolledCourse) {
-            return res.status(500).json({success:false,message:"Course not Found"});
+        const course = await Course.findById(courseId);
+        if(!course) {
+            throw new Error("Course not Found");
         }
 
-        const courseProgress = await CourseProgress.create({
-            courseID:courseId,
-            userId:userId,
-            completedVideos: [],
-        })
+        const alreadyEnrolled = (course.studentsEnrolled || []).some(
+            (studentId) => studentId.toString() === userId.toString()
+        );
 
-        //find the student and add the course to their list of enrolledCOurses
-        const enrolledStudent = await User.findByIdAndUpdate(userId,
-            {$push:{
-                courses: courseId,
-                courseProgress: courseProgress._id,
-            }},{new:true})
-            
-        ///bachhe ko mail send kardo
-        const emailResponse = await mailSender(
-            enrollStudents.email,
-            `Successfully Enrolled into ${enrolledCourse.courseName}`,
-            courseEnrollmentEmail(enrolledCourse.courseName, `${enrolledStudent.firstName}`)
-        )    
-        //console.log("Email Sent Successfully", emailResponse.response);
+        let enrolledStudent;
+        if(alreadyEnrolled) {
+            console.log("Student is already enrolled in", courseId);
+            enrolledStudent = await User.findById(userId);
+        }
+        else {
+            const enrolledCourse = await Course.findOneAndUpdate(
+                {_id:courseId},
+                {$push:{studentsEnrolled:userId}},
+                {new:true},
+            )
+
+            if(!enrolledCourse) {
+                throw new Error("Course not Found");
+            }
+
+            const courseProgress = await CourseProgress.create({
+                courseID:courseId,
+                userId:userId,
+                completedVideos: [],
+            })
+
+            enrolledStudent = await User.findByIdAndUpdate(userId,
+                {$push:{
+                    courses: courseId,
+                    courseProgress: courseProgress._id,
+                }},{new:true})
+        }
+
+        if(!enrolledStudent) {
+            throw new Error("User not Found");
+        }
+
+        try {
+            await mailSender(
+                enrolledStudent.email,
+                `Successfully Enrolled into ${course.courseName}`,
+                courseEnrollmentEmail(course.courseName, `${enrolledStudent.firstName}`)
+            )
         }
         catch(error) {
-            console.log(error);
-            return res.status(500).json({success:false, message:error.message});
+            console.log("Enrollment mail failed", error);
         }
     }
 
