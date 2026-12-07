@@ -53,6 +53,7 @@ exports.capturePayment = async(req, res) => {
         res.json({
             success:true,
             message:paymentResponse,
+            key: process.env.RAZORPAY_KEY,
         })
     }
     catch(error) {
